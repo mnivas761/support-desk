@@ -16,5 +16,11 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
     List<Ticket> findByStatusOrderByCreatedAtDesc(TicketStatus status);
 
     @EntityGraph(attributePaths = "customer")
+    List<Ticket> findByCustomer_IdOrderByCreatedAtDesc(UUID customerId);
+
+    @EntityGraph(attributePaths = "customer")
+    List<Ticket> findByCustomer_IdAndStatusOrderByCreatedAtDesc(UUID customerId, TicketStatus status);
+
+    @EntityGraph(attributePaths = "customer")
     Optional<Ticket> findWithCustomerById(UUID id);
 }
