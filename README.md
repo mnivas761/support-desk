@@ -22,6 +22,18 @@ AI output never reaches a customer without agent approval.
 - Schema managed by Flyway migrations; Hibernate validates entities at startup
 - Sample accounts seeded automatically on first start for local development
 
+## Screenshots
+
+| Sign in | My tickets (customer) |
+| --- | --- |
+| ![Sign in](docs/screenshots/01-login.png) | ![My tickets](docs/screenshots/02-customer-tickets.png) |
+
+| New ticket | Agent queue |
+| --- | --- |
+| ![New ticket](docs/screenshots/03-new-ticket.png) | ![Agent queue](docs/screenshots/04-agent-queue.png) |
+
+![Ticket detail with agent reply and status actions](docs/screenshots/05-agent-ticket-detail.png)
+
 ## Tech stack
 
 | Area | Technology |
@@ -40,6 +52,7 @@ AI output never reaches a customer without agent approval.
 ```
 support-desk/
 ├─ docker-compose.yml              # PostgreSQL (pgvector) for local development
+├─ docs/screenshots/               # UI screenshots used in this README
 ├─ backend/
 │  ├─ pom.xml
 │  └─ src/
