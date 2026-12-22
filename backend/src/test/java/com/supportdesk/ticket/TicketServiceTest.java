@@ -1,8 +1,11 @@
 package com.supportdesk.ticket;
 
 import com.supportdesk.common.BadRequestException;
+import com.supportdesk.common.ForbiddenException;
 import com.supportdesk.common.InvalidTicketStatusTransitionException;
 import com.supportdesk.common.ResourceNotFoundException;
+import com.supportdesk.ticket.dto.AddCommentRequest;
+import com.supportdesk.ticket.dto.CommentResponse;
 import com.supportdesk.ticket.dto.CreateTicketRequest;
 import com.supportdesk.ticket.dto.TicketDetailResponse;
 import com.supportdesk.ticket.dto.TicketResponse;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -42,15 +46,22 @@ class TicketServiceTest {
     @InjectMocks
     private TicketService ticketService;
 
+    private User userWithId(String email, String fullName, Role role) {
+        User user = new User(email, "hash", fullName, role);
+        ReflectionTestUtils.setField(user, "id", UUID.randomUUID());
+        return user;
+    }
+
+    // ---------- create ----------
+
     @Test
     void create_setsStatusOpenAndTrimsInput() {
-        UUID customerId = UUID.randomUUID();
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
-        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        when(userRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
         when(ticketRepository.save(any(Ticket.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        TicketResponse response = ticketService.create(
-                new CreateTicketRequest(customerId, "  Cannot log in  ", "  I get an error on login  "));
+        TicketResponse response = ticketService.create(customer.getId(),
+                new CreateTicketRequest("  Cannot log in  ", "  I get an error on login  "));
 
         assertThat(response.status()).isEqualTo(TicketStatus.OPEN);
         assertThat(response.subject()).isEqualTo("Cannot log in");
@@ -64,8 +75,8 @@ class TicketServiceTest {
         UUID customerId = UUID.randomUUID();
         when(userRepository.findById(customerId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> ticketService.create(
-                new CreateTicketRequest(customerId, "Subject", "Description")))
+        assertThatThrownBy(() -> ticketService.create(customerId,
+                new CreateTicketRequest("Subject", "Description")))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining(customerId.toString());
         verify(ticketRepository, never()).save(any());
@@ -73,58 +84,118 @@ class TicketServiceTest {
 
     @Test
     void create_agentAsCustomer_throwsBadRequest() {
-        UUID userId = UUID.randomUUID();
-        User agent = new User("agent@example.com", "hash", "Demo Agent", Role.AGENT);
-        when(userRepository.findById(userId)).thenReturn(Optional.of(agent));
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        when(userRepository.findById(agent.getId())).thenReturn(Optional.of(agent));
 
-        assertThatThrownBy(() -> ticketService.create(
-                new CreateTicketRequest(userId, "Subject", "Description")))
+        assertThatThrownBy(() -> ticketService.create(agent.getId(),
+                new CreateTicketRequest("Subject", "Description")))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("CUSTOMER");
         verify(ticketRepository, never()).save(any());
     }
 
-    @Test
-    void list_returnsAllTicketsWhenStatusNotGiven() {
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
-        Ticket ticket = new Ticket(customer, "Subject", "Description");
-        when(ticketRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(ticket));
+    // ---------- list (role-based visibility) ----------
 
-        List<TicketSummaryResponse> result = ticketService.list(null);
+    @Test
+    void list_customer_seesOnlyOwnTickets() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        Ticket ticket = new Ticket(customer, "My ticket", "Description");
+        when(ticketRepository.findByCustomer_IdOrderByCreatedAtDesc(customer.getId()))
+                .thenReturn(List.of(ticket));
+
+        List<TicketSummaryResponse> result = ticketService.list(null, customer.getId(), Role.CUSTOMER);
 
         assertThat(result).hasSize(1);
-        assertThat(result.getFirst().subject()).isEqualTo("Subject");
-        assertThat(result.getFirst().status()).isEqualTo(TicketStatus.OPEN);
+        assertThat(result.getFirst().subject()).isEqualTo("My ticket");
+        verify(ticketRepository, never()).findAllByOrderByCreatedAtDesc();
         verify(ticketRepository, never()).findByStatusOrderByCreatedAtDesc(any());
     }
 
     @Test
-    void list_filtersByStatusWhenGiven() {
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
+    void list_customer_withStatusFilter() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
         Ticket ticket = new Ticket(customer, "Resolved one", "Description");
         ticket.changeStatus(TicketStatus.RESOLVED);
-        when(ticketRepository.findByStatusOrderByCreatedAtDesc(TicketStatus.RESOLVED))
-                .thenReturn(List.of(ticket));
+        when(ticketRepository.findByCustomer_IdAndStatusOrderByCreatedAtDesc(
+                customer.getId(), TicketStatus.RESOLVED)).thenReturn(List.of(ticket));
 
-        List<TicketSummaryResponse> result = ticketService.list(TicketStatus.RESOLVED);
+        List<TicketSummaryResponse> result = ticketService.list(TicketStatus.RESOLVED, customer.getId(), Role.CUSTOMER);
 
         assertThat(result).hasSize(1);
         assertThat(result.getFirst().status()).isEqualTo(TicketStatus.RESOLVED);
     }
 
     @Test
-    void get_returnsTicketWithComments() {
-        UUID ticketId = UUID.randomUUID();
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
+    void list_agent_seesWholeQueue() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        Ticket ticket = new Ticket(customer, "Someone's ticket", "Description");
+        when(ticketRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(ticket));
+
+        List<TicketSummaryResponse> result = ticketService.list(null, agent.getId(), Role.AGENT);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().subject()).isEqualTo("Someone's ticket");
+        verify(ticketRepository, never()).findByCustomer_IdOrderByCreatedAtDesc(any());
+    }
+
+    @Test
+    void list_agent_withStatusFilter() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        Ticket ticket = new Ticket(customer, "Resolved one", "Description");
+        ticket.changeStatus(TicketStatus.RESOLVED);
+        when(ticketRepository.findByStatusOrderByCreatedAtDesc(TicketStatus.RESOLVED))
+                .thenReturn(List.of(ticket));
+
+        List<TicketSummaryResponse> result = ticketService.list(TicketStatus.RESOLVED, agent.getId(), Role.AGENT);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().status()).isEqualTo(TicketStatus.RESOLVED);
+    }
+
+    // ---------- get (ownership check) ----------
+
+    @Test
+    void get_customerOwner_canViewOwnTicket() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
         Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
         when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
         when(ticketCommentRepository.findByTicket_IdOrderByCreatedAtAscIdAsc(ticketId)).thenReturn(List.of());
 
-        TicketDetailResponse result = ticketService.get(ticketId);
+        TicketDetailResponse result = ticketService.get(ticketId, customer.getId(), Role.CUSTOMER);
 
         assertThat(result.subject()).isEqualTo("Subject");
-        assertThat(result.customerName()).isEqualTo("Demo Customer");
         assertThat(result.comments()).isEmpty();
+    }
+
+    @Test
+    void get_customerViewingAnotherCustomersTicket_throwsForbidden() {
+        User owner = userWithId("owner@example.com", "Owner", Role.CUSTOMER);
+        User otherCustomer = userWithId("other@example.com", "Other", Role.CUSTOMER);
+        Ticket ticket = new Ticket(owner, "Private ticket", "Description");
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
+
+        assertThatThrownBy(() -> ticketService.get(ticketId, otherCustomer.getId(), Role.CUSTOMER))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("own tickets");
+        verify(ticketCommentRepository, never()).findByTicket_IdOrderByCreatedAtAscIdAsc(any());
+    }
+
+    @Test
+    void get_agentCanViewAnyCustomersTicket() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketCommentRepository.findByTicket_IdOrderByCreatedAtAscIdAsc(ticketId)).thenReturn(List.of());
+
+        TicketDetailResponse result = ticketService.get(ticketId, agent.getId(), Role.AGENT);
+
+        assertThat(result.customerName()).isEqualTo("Demo Customer");
     }
 
     @Test
@@ -132,16 +203,18 @@ class TicketServiceTest {
         UUID ticketId = UUID.randomUUID();
         when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> ticketService.get(ticketId))
+        assertThatThrownBy(() -> ticketService.get(ticketId, UUID.randomUUID(), Role.AGENT))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining(ticketId.toString());
     }
 
+    // ---------- updateStatus ----------
+
     @Test
     void updateStatus_validTransition_changesStatus() {
-        UUID ticketId = UUID.randomUUID();
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
         Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
         when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
 
         TicketResponse result = ticketService.updateStatus(ticketId, TicketStatus.IN_PROGRESS);
@@ -152,9 +225,9 @@ class TicketServiceTest {
 
     @Test
     void updateStatus_sameStatus_isNoOp() {
-        UUID ticketId = UUID.randomUUID();
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
         Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
         when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
 
         TicketResponse result = ticketService.updateStatus(ticketId, TicketStatus.OPEN);
@@ -164,10 +237,10 @@ class TicketServiceTest {
 
     @Test
     void updateStatus_invalidTransition_throwsConflict() {
-        UUID ticketId = UUID.randomUUID();
-        User customer = new User("customer@example.com", "hash", "Demo Customer", Role.CUSTOMER);
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
         Ticket ticket = new Ticket(customer, "Subject", "Description");
         ticket.changeStatus(TicketStatus.CLOSED);
+        UUID ticketId = UUID.randomUUID();
         when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
 
         assertThatThrownBy(() -> ticketService.updateStatus(ticketId, TicketStatus.OPEN))
@@ -175,5 +248,69 @@ class TicketServiceTest {
                 .hasMessageContaining("CLOSED")
                 .hasMessageContaining("OPEN");
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.CLOSED);
+    }
+
+    // ---------- addAgentReply ----------
+
+    @Test
+    void addAgentReply_savesTrimmedReplyAndMovesOpenTicketToInProgress() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
+        when(userRepository.findById(agent.getId())).thenReturn(Optional.of(agent));
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CommentResponse response = ticketService.addAgentReply(ticketId, agent.getId(),
+                new AddCommentRequest("  We are checking this for you.  "));
+
+        assertThat(response.body()).isEqualTo("We are checking this for you.");
+        assertThat(response.authorName()).isEqualTo("Demo Agent");
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        verify(ticketCommentRepository).save(any(TicketComment.class));
+    }
+
+    @Test
+    void addAgentReply_keepsExistingStatusWhenAlreadyInProgress() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        User agent = userWithId("agent@example.com", "Demo Agent", Role.AGENT);
+        Ticket ticket = new Ticket(customer, "Subject", "Description");
+        ticket.changeStatus(TicketStatus.RESOLVED);
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
+        when(userRepository.findById(agent.getId())).thenReturn(Optional.of(agent));
+        when(ticketCommentRepository.save(any(TicketComment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ticketService.addAgentReply(ticketId, agent.getId(), new AddCommentRequest("Closing note"));
+
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.RESOLVED);
+    }
+
+    @Test
+    void addAgentReply_nonAgent_throwsForbidden() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        Ticket ticket = new Ticket(customer, "Subject", "Description");
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.of(ticket));
+        when(userRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
+
+        assertThatThrownBy(() -> ticketService.addAgentReply(ticketId, customer.getId(),
+                new AddCommentRequest("Trying to reply")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("agents");
+        verify(ticketCommentRepository, never()).save(any());
+    }
+
+    @Test
+    void addAgentReply_unknownTicket_throwsNotFound() {
+        UUID ticketId = UUID.randomUUID();
+        when(ticketRepository.findWithCustomerById(ticketId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> ticketService.addAgentReply(ticketId, UUID.randomUUID(),
+                new AddCommentRequest("Reply")))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining(ticketId.toString());
+        verify(ticketCommentRepository, never()).save(any());
     }
 }

@@ -1,5 +1,8 @@
 package com.supportdesk.ticket;
 
+import com.supportdesk.auth.AppUserPrincipal;
+import com.supportdesk.ticket.dto.AddCommentRequest;
+import com.supportdesk.ticket.dto.CommentResponse;
 import com.supportdesk.ticket.dto.CreateTicketRequest;
 import com.supportdesk.ticket.dto.TicketDetailResponse;
 import com.supportdesk.ticket.dto.TicketResponse;
@@ -7,6 +10,7 @@ import com.supportdesk.ticket.dto.TicketSummaryResponse;
 import com.supportdesk.ticket.dto.UpdateTicketStatusRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,23 +36,34 @@ public class TicketController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public TicketResponse create(@Valid @RequestBody CreateTicketRequest request) {
-        return ticketService.create(request);
+    public TicketResponse create(@AuthenticationPrincipal AppUserPrincipal principal,
+                                 @Valid @RequestBody CreateTicketRequest request) {
+        return ticketService.create(principal.getId(), request);
     }
 
     @GetMapping
-    public List<TicketSummaryResponse> list(@RequestParam(required = false) TicketStatus status) {
-        return ticketService.list(status);
+    public List<TicketSummaryResponse> list(@AuthenticationPrincipal AppUserPrincipal principal,
+                                            @RequestParam(required = false) TicketStatus status) {
+        return ticketService.list(status, principal.getId(), principal.getRole());
     }
 
     @GetMapping("/{id}")
-    public TicketDetailResponse get(@PathVariable UUID id) {
-        return ticketService.get(id);
+    public TicketDetailResponse get(@AuthenticationPrincipal AppUserPrincipal principal,
+                                    @PathVariable UUID id) {
+        return ticketService.get(id, principal.getId(), principal.getRole());
     }
 
     @PatchMapping("/{id}/status")
     public TicketResponse updateStatus(@PathVariable UUID id,
                                        @Valid @RequestBody UpdateTicketStatusRequest request) {
         return ticketService.updateStatus(id, request.status());
+    }
+
+    @PostMapping("/{id}/comments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CommentResponse addReply(@AuthenticationPrincipal AppUserPrincipal principal,
+                                    @PathVariable UUID id,
+                                    @Valid @RequestBody AddCommentRequest request) {
+        return ticketService.addAgentReply(id, principal.getId(), request);
     }
 }

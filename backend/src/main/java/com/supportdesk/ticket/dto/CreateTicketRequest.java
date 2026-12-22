@@ -1,15 +1,12 @@
 package com.supportdesk.ticket.dto;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
-import java.util.UUID;
-
+/**
+ * Customer identity comes from the authenticated session, never from the request body.
+ */
 public record CreateTicketRequest(
-        @NotNull(message = "customerId is required")
-        UUID customerId,
-
         @NotBlank(message = "subject is required")
         @Size(max = 200, message = "subject must be at most 200 characters")
         String subject,
