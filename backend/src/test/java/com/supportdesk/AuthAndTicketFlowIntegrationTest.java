@@ -31,7 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * End-to-end HTTP tests against a real server and database: login/session handling,
  * role-based access control and ticket ownership rules.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "app.ai.enabled=false")
 class AuthAndTicketFlowIntegrationTest {
 
     private static final String PASSWORD = "password123";
@@ -221,6 +222,11 @@ class AuthAndTicketFlowIntegrationTest {
         assertThat(body.get("customerName").asString()).isEqualTo("Customer A");
         assertThat(body.get("status").asString()).isEqualTo("OPEN");
         createdTicketIds.add(UUID.fromString(body.get("id").asString()));
+        // AI suggestions are disabled in tests: the ticket is created unclassified.
+        Ticket created = ticketRepository.findById(createdTicketIds.getLast()).orElseThrow();
+        assertThat(created.getCategory()).isNull();
+        assertThat(created.getPriority()).isNull();
+        assertThat(created.getSentiment()).isNull();
     }
 
     @Test
