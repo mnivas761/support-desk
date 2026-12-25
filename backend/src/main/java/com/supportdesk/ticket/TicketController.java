@@ -2,8 +2,10 @@ package com.supportdesk.ticket;
 
 import com.supportdesk.auth.AppUserPrincipal;
 import com.supportdesk.ticket.dto.AddCommentRequest;
+import com.supportdesk.ticket.dto.ApproveReplyDraftRequest;
 import com.supportdesk.ticket.dto.CommentResponse;
 import com.supportdesk.ticket.dto.CreateTicketRequest;
+import com.supportdesk.ticket.dto.ReplyDraftResponse;
 import com.supportdesk.ticket.dto.TicketDetailResponse;
 import com.supportdesk.ticket.dto.TicketResponse;
 import com.supportdesk.ticket.dto.TicketSummaryResponse;
@@ -29,9 +31,11 @@ import java.util.UUID;
 public class TicketController {
 
     private final TicketService ticketService;
+    private final ReplyDraftService replyDraftService;
 
-    public TicketController(TicketService ticketService) {
+    public TicketController(TicketService ticketService, ReplyDraftService replyDraftService) {
         this.ticketService = ticketService;
+        this.replyDraftService = replyDraftService;
     }
 
     @PostMapping
@@ -65,5 +69,27 @@ public class TicketController {
                                     @PathVariable UUID id,
                                     @Valid @RequestBody AddCommentRequest request) {
         return ticketService.addAgentReply(id, principal.getId(), request);
+    }
+
+    @PostMapping("/{id}/reply-drafts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReplyDraftResponse generateReplyDraft(@AuthenticationPrincipal AppUserPrincipal principal,
+                                                 @PathVariable UUID id) {
+        return replyDraftService.generate(id, principal.getId());
+    }
+
+    @GetMapping("/{id}/reply-drafts")
+    public List<ReplyDraftResponse> listPendingReplyDrafts(@AuthenticationPrincipal AppUserPrincipal principal,
+                                                           @PathVariable UUID id) {
+        return replyDraftService.listPending(id, principal.getId());
+    }
+
+    @PostMapping("/{id}/reply-drafts/{draftId}/approve")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CommentResponse approveReplyDraft(@AuthenticationPrincipal AppUserPrincipal principal,
+                                             @PathVariable UUID id,
+                                             @PathVariable UUID draftId,
+                                             @Valid @RequestBody ApproveReplyDraftRequest request) {
+        return replyDraftService.approve(id, draftId, principal.getId(), request.body());
     }
 }
