@@ -2,10 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
-import type { TicketDetail, TicketStatus } from '../api';
+import type { ReplyDraft, TicketDetail, TicketStatus } from '../api';
 import { useAuth } from '../auth';
 import StatusBadge from '../components/Badge';
-import { NEXT_STATUSES, STATUS_LABELS, formatDate } from '../status';
+import {
+  CATEGORY_LABELS,
+  NEXT_STATUSES,
+  PRIORITY_LABELS,
+  SENTIMENT_LABELS,
+  STATUS_LABELS,
+  formatDate,
+} from '../status';
 
 export default function TicketDetailPage() {
   const { id = '' } = useParams();
@@ -23,6 +30,11 @@ export default function TicketDetailPage() {
   const [reply, setReply] = useState('');
   const [replyBusy, setReplyBusy] = useState(false);
   const [replyError, setReplyError] = useState('');
+
+  // Agent-only AI reply draft (PENDING suggestion; never sent until approved).
+  const [pendingDraft, setPendingDraft] = useState<ReplyDraft | null>(null);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState('');
 
   const loadTicket = useCallback(async () => {
     setError('');
@@ -55,6 +67,28 @@ export default function TicketDetailPage() {
     };
   }, [loadTicket]);
 
+  // Agents: load any pending AI draft so it survives a page reload.
+  useEffect(() => {
+    if (!isAgent) return;
+    let cancelled = false;
+    api
+      .listReplyDrafts(id)
+      .then((drafts) => {
+        if (cancelled) return;
+        const pending = drafts.find((draft) => draft.status === 'PENDING');
+        if (pending) {
+          setPendingDraft(pending);
+          setReply(pending.body);
+        }
+      })
+      .catch(() => {
+        // Draft loading is an agent convenience; ignore so the manual reply form still works.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, isAgent]);
+
   async function handleStatusChange(event: FormEvent) {
     event.preventDefault();
     if (!nextStatus || !ticket) return;
@@ -85,6 +119,54 @@ export default function TicketDetailPage() {
         setReplyError(err.fieldErrors.body);
       } else {
         setReplyError(err instanceof ApiError ? err.message : 'Could not send the reply.');
+      }
+    } finally {
+      setReplyBusy(false);
+    }
+  }
+
+  async function handleGenerateDraft() {
+    if (!ticket) return;
+    setDraftError('');
+    setReplyError('');
+    setDraftBusy(true);
+    try {
+      const draft = await api.generateReplyDraft(ticket.id);
+      setPendingDraft(draft);
+      setReply(draft.body);
+    } catch (err) {
+      // 503 = AI unavailable; the message tells the agent to write the reply manually.
+      setDraftError(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not generate an AI draft. Please write the reply manually.',
+      );
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
+  async function handleApproveDraft(event: FormEvent) {
+    event.preventDefault();
+    if (!ticket || !pendingDraft) return;
+    setReplyError('');
+    setReplyBusy(true);
+    try {
+      await api.approveReplyDraft(ticket.id, pendingDraft.id, reply);
+      setPendingDraft(null);
+      setReply('');
+      await loadTicket();
+    } catch (err) {
+      if (err instanceof ApiError && err.fieldErrors.body) {
+        setReplyError(err.fieldErrors.body);
+      } else if (err instanceof ApiError && err.status === 409) {
+        setReplyError('This draft was already approved. Reloaded the ticket with the latest replies.');
+        setPendingDraft(null);
+        await loadTicket();
+      } else {
+        setReplyError(
+          err instanceof ApiError ? err.message : 'Could not approve and send the reply.',
+        );
       }
     } finally {
       setReplyBusy(false);
@@ -139,21 +221,25 @@ export default function TicketDetailPage() {
         <dl className="meta-grid">
           <div>
             <dt>Category</dt>
-            <dd>{ticket.category ?? 'Not set yet'}</dd>
+            <dd>{ticket.category ? CATEGORY_LABELS[ticket.category] : 'Not set yet'}</dd>
           </div>
           <div>
             <dt>Priority</dt>
-            <dd>{ticket.priority ?? 'Not set yet'}</dd>
+            <dd>{ticket.priority ? PRIORITY_LABELS[ticket.priority] : 'Not set yet'}</dd>
           </div>
           <div>
             <dt>Sentiment</dt>
-            <dd>{ticket.sentiment ?? 'Not set yet'}</dd>
+            <dd>{ticket.sentiment ? SENTIMENT_LABELS[ticket.sentiment] : 'Not set yet'}</dd>
           </div>
           <div>
             <dt>Last updated</dt>
             <dd>{formatDate(ticket.updatedAt)}</dd>
           </div>
         </dl>
+        <p className="muted small">
+          Category, priority and sentiment are AI-suggested from the ticket text. They stay
+          empty when AI is unavailable.
+        </p>
       </article>
 
       {isAgent && (
@@ -218,23 +304,67 @@ export default function TicketDetailPage() {
         )}
 
         {isAgent && (
-          <form className="form reply-form" onSubmit={handleReply}>
+          <form
+            className="form reply-form"
+            onSubmit={pendingDraft ? handleApproveDraft : handleReply}
+          >
+            {pendingDraft && (
+              <div className="ai-draft-banner" role="status">
+                <strong>AI draft — review before approving.</strong> This is a suggestion only;
+                the customer cannot see it yet. Edit the text if needed, then approve and send.
+              </div>
+            )}
+
+            {draftError && (
+              <div className="alert alert-error" role="alert">
+                {draftError}
+              </div>
+            )}
+
             <label className="field">
-              <span>Reply to customer</span>
+              <span>{pendingDraft ? 'AI draft reply (editable)' : 'Reply to customer'}</span>
               <textarea
-                rows={4}
+                rows={pendingDraft ? 6 : 4}
                 maxLength={5000}
-                placeholder="Write your reply…"
+                placeholder={
+                  pendingDraft
+                    ? 'Review and edit the AI draft before approving…'
+                    : 'Write your reply, or generate an AI draft first…'
+                }
                 value={reply}
                 onChange={(event) => setReply(event.target.value)}
               />
               {replyError && <small className="field-error">{replyError}</small>}
             </label>
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary" disabled={replyBusy}>
-                {replyBusy ? 'Sending…' : 'Send reply'}
-              </button>
+
+            <div
+              className={`form-actions${!pendingDraft ? ' form-actions-split' : ''}`}
+            >
+              {pendingDraft ? (
+                <button type="submit" className="btn btn-primary" disabled={replyBusy || draftBusy}>
+                  {replyBusy ? 'Sending…' : 'Approve & send reply'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleGenerateDraft}
+                    disabled={draftBusy || replyBusy}
+                  >
+                    {draftBusy ? 'Generating AI draft…' : 'Generate AI draft'}
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={replyBusy || draftBusy}>
+                    {replyBusy ? 'Sending…' : 'Send reply'}
+                  </button>
+                </>
+              )}
             </div>
+            <p className="muted small">
+              AI drafts are suggestions only. Edit or replace the text freely; nothing reaches
+              the customer until you approve it. If AI is unavailable, just write and send your
+              reply manually.
+            </p>
           </form>
         )}
       </section>

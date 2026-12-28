@@ -47,6 +47,9 @@ public class SecurityConfig {
                         // Customers raise tickets; agents reply and move tickets through the workflow.
                         .requestMatchers(HttpMethod.POST, "/api/tickets").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.POST, "/api/tickets/*/comments").hasRole("AGENT")
+                        .requestMatchers(HttpMethod.POST, "/api/tickets/*/reply-drafts").hasRole("AGENT")
+                        .requestMatchers(HttpMethod.GET, "/api/tickets/*/reply-drafts").hasRole("AGENT")
+                        .requestMatchers(HttpMethod.POST, "/api/tickets/*/reply-drafts/*/approve").hasRole("AGENT")
                         .requestMatchers(HttpMethod.PATCH, "/api/tickets/*/status").hasRole("AGENT")
                         // Reads are authenticated; ownership rules are enforced in the service layer.
                         .anyRequest().authenticated())

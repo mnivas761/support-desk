@@ -1,5 +1,7 @@
 package com.supportdesk.ticket;
 
+import com.supportdesk.ai.AiSuggestionService;
+import com.supportdesk.ai.TicketClassification;
 import com.supportdesk.common.BadRequestException;
 import com.supportdesk.common.ForbiddenException;
 import com.supportdesk.common.InvalidTicketStatusTransitionException;
@@ -27,6 +29,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,6 +46,12 @@ class TicketServiceTest {
 
     @Mock
     private TicketCommentRepository ticketCommentRepository;
+
+    @Mock
+    private AiSuggestionService aiSuggestionService;
+
+    @Mock
+    private TicketSuggestionService ticketSuggestionService;
 
     @InjectMocks
     private TicketService ticketService;
@@ -68,6 +78,77 @@ class TicketServiceTest {
         assertThat(response.description()).isEqualTo("I get an error on login");
         assertThat(response.customerName()).isEqualTo("Demo Customer");
         verify(ticketRepository).save(any(Ticket.class));
+    }
+
+    @Test
+    void create_validAiSuggestion_savesAndAppliesClassification() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        UUID ticketId = UUID.randomUUID();
+        when(userRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(invocation -> {
+            Ticket saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", ticketId);
+            return saved;
+        });
+        TicketClassification classification = new TicketClassification(
+                TicketCategory.BILLING, TicketPriority.HIGH, Sentiment.NEGATIVE);
+        when(aiSuggestionService.suggest("Invoice charged twice", "Charged twice in March."))
+                .thenReturn(Optional.of(classification));
+
+        TicketResponse response = ticketService.create(customer.getId(),
+                new CreateTicketRequest("Invoice charged twice", "Charged twice in March."));
+
+        assertThat(response.status()).isEqualTo(TicketStatus.OPEN);
+        assertThat(response.category()).isEqualTo(TicketCategory.BILLING);
+        assertThat(response.priority()).isEqualTo(TicketPriority.HIGH);
+        assertThat(response.sentiment()).isEqualTo(Sentiment.NEGATIVE);
+        verify(ticketSuggestionService).apply(ticketId, classification);
+    }
+
+    @Test
+    void create_noAiSuggestion_stillCreatesUnclassifiedTicket() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        when(userRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(aiSuggestionService.suggest("Cannot log in", "I get an error on login"))
+                .thenReturn(Optional.empty());
+
+        TicketResponse response = ticketService.create(customer.getId(),
+                new CreateTicketRequest("Cannot log in", "I get an error on login"));
+
+        assertThat(response.status()).isEqualTo(TicketStatus.OPEN);
+        assertThat(response.category()).isNull();
+        assertThat(response.priority()).isNull();
+        assertThat(response.sentiment()).isNull();
+        verify(ticketRepository).save(any(Ticket.class));
+        verify(ticketSuggestionService, never()).apply(any(), any());
+    }
+
+    @Test
+    void create_storingAiSuggestionFails_ticketStillCreatedWithoutClassification() {
+        User customer = userWithId("customer@example.com", "Demo Customer", Role.CUSTOMER);
+        UUID ticketId = UUID.randomUUID();
+        when(userRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(invocation -> {
+            Ticket saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", ticketId);
+            return saved;
+        });
+        TicketClassification classification = new TicketClassification(
+                TicketCategory.TECHNICAL, TicketPriority.MEDIUM, Sentiment.NEUTRAL);
+        when(aiSuggestionService.suggest("App crashes", "Crash on startup"))
+                .thenReturn(Optional.of(classification));
+        doThrow(new RuntimeException("Database unavailable"))
+                .when(ticketSuggestionService).apply(eq(ticketId), eq(classification));
+
+        TicketResponse response = ticketService.create(customer.getId(),
+                new CreateTicketRequest("App crashes", "Crash on startup"));
+
+        assertThat(response.status()).isEqualTo(TicketStatus.OPEN);
+        assertThat(response.subject()).isEqualTo("App crashes");
+        assertThat(response.category()).isNull();
+        assertThat(response.priority()).isNull();
+        assertThat(response.sentiment()).isNull();
     }
 
     @Test

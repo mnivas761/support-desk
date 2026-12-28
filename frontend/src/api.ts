@@ -47,6 +47,17 @@ export interface Comment {
   createdAt: string;
 }
 
+export type ReplyDraftStatus = 'PENDING' | 'APPROVED';
+
+/** AI-suggested reply draft. Only agents can see it until they approve it. */
+export interface ReplyDraft {
+  id: string;
+  ticketId: string;
+  body: string;
+  status: ReplyDraftStatus;
+  createdAt: string;
+}
+
 export interface TicketDetail extends Ticket {
   comments: Comment[];
 }
@@ -138,6 +149,17 @@ export const api = {
 
   addReply: (id: string, body: string) =>
     request<Comment>(`/api/tickets/${id}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ body }),
+    }),
+
+  generateReplyDraft: (id: string) =>
+    request<ReplyDraft>(`/api/tickets/${id}/reply-drafts`, { method: 'POST' }),
+
+  listReplyDrafts: (id: string) => request<ReplyDraft[]>(`/api/tickets/${id}/reply-drafts`),
+
+  approveReplyDraft: (id: string, draftId: string, body: string) =>
+    request<Comment>(`/api/tickets/${id}/reply-drafts/${draftId}/approve`, {
       method: 'POST',
       body: JSON.stringify({ body }),
     }),

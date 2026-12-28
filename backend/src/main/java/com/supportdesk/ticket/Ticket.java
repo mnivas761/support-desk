@@ -94,6 +94,17 @@ public class Ticket {
         this.updatedAt = now();
     }
 
+    /**
+     * Applies a validated AI suggestion (category, priority, sentiment) to this ticket.
+     * Null values are allowed and simply mean "not classified".
+     */
+    public void applyClassification(TicketCategory category, TicketPriority priority, Sentiment sentiment) {
+        this.category = category;
+        this.priority = priority;
+        this.sentiment = sentiment;
+        this.updatedAt = now();
+    }
+
     /** PostgreSQL timestamptz stores microseconds; truncate so responses match what is read back. */
     private static Instant now() {
         return Instant.now().truncatedTo(ChronoUnit.MICROS);

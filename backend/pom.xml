@@ -18,7 +18,21 @@
 
 	<properties>
 		<java.version>21</java.version>
+		<spring-ai.version>2.1.1</spring-ai.version>
 	</properties>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- Spring AI 2.1.x is the line compatible with Spring Boot 4.2.x. -->
+			<dependency>
+				<groupId>org.springframework.ai</groupId>
+				<artifactId>spring-ai-bom</artifactId>
+				<version>${spring-ai.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<dependencies>
 		<!-- Web (Spring MVC) -->
@@ -56,6 +70,12 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+
+		<!-- AI: Spring AI OpenAI chat client (ticket suggestions and reply drafts) -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-model-openai</artifactId>
 		</dependency>
 
 		<!-- Tests: JUnit 5, Mockito, AssertJ, Spring Test -->

@@ -1,5 +1,7 @@
 package com.supportdesk.ticket;
 
+import com.supportdesk.ai.AiSuggestionService;
+import com.supportdesk.ai.TicketClassification;
 import com.supportdesk.common.BadRequestException;
 import com.supportdesk.common.ForbiddenException;
 import com.supportdesk.common.InvalidTicketStatusTransitionException;
@@ -13,29 +15,50 @@ import com.supportdesk.ticket.dto.TicketSummaryResponse;
 import com.supportdesk.user.Role;
 import com.supportdesk.user.User;
 import com.supportdesk.user.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 @Transactional(readOnly = true)
 public class TicketService {
 
+    private static final Logger log = LoggerFactory.getLogger(TicketService.class);
+
     private final TicketRepository ticketRepository;
     private final UserRepository userRepository;
     private final TicketCommentRepository ticketCommentRepository;
+    private final AiSuggestionService aiSuggestionService;
+    private final TicketSuggestionService ticketSuggestionService;
 
     public TicketService(TicketRepository ticketRepository,
                          UserRepository userRepository,
-                         TicketCommentRepository ticketCommentRepository) {
+                         TicketCommentRepository ticketCommentRepository,
+                         AiSuggestionService aiSuggestionService,
+                         TicketSuggestionService ticketSuggestionService) {
         this.ticketRepository = ticketRepository;
         this.userRepository = userRepository;
         this.ticketCommentRepository = ticketCommentRepository;
+        this.aiSuggestionService = aiSuggestionService;
+        this.ticketSuggestionService = ticketSuggestionService;
     }
 
-    @Transactional
+    /**
+     * Saves the ticket first, then asks AI for a triage suggestion.
+     * <p>
+     * No database transaction is held here: a slow model (up to the configured timeout) must
+     * never keep a database connection open or block ticket creation. The ticket is committed
+     * by the repository call; a valid suggestion is applied afterwards in its own short
+     * transaction. Any AI or suggestion-persistence problem simply leaves the ticket
+     * unclassified and the ticket is still created.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public TicketResponse create(UUID customerId, CreateTicketRequest request) {
         User customer = userRepository.findById(customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", customerId));
@@ -45,6 +68,21 @@ public class TicketService {
 
         Ticket ticket = new Ticket(customer, request.subject().trim(), request.description().trim());
         Ticket saved = ticketRepository.save(ticket);
+
+        Optional<TicketClassification> suggestion =
+                aiSuggestionService.suggest(saved.getSubject(), saved.getDescription());
+        if (suggestion.isPresent()) {
+            try {
+                ticketSuggestionService.apply(saved.getId(), suggestion.get());
+                saved.applyClassification(
+                        suggestion.get().category(),
+                        suggestion.get().priority(),
+                        suggestion.get().sentiment());
+            } catch (RuntimeException ex) {
+                // The ticket row is already saved; only storing the suggestion failed.
+                log.warn("AI suggestion could not be saved: {}", ex.getClass().getSimpleName());
+            }
+        }
         return TicketMapper.toResponse(saved);
     }
 

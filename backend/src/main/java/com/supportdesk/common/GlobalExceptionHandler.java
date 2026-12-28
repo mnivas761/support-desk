@@ -46,6 +46,19 @@ public class GlobalExceptionHandler {
                 .body(ApiError.of(HttpStatus.CONFLICT, ex.getMessage(), request.getRequestURI()));
     }
 
+    @ExceptionHandler(InvalidReplyDraftStateException.class)
+    public ResponseEntity<ApiError> handleInvalidDraftState(InvalidReplyDraftStateException ex,
+                                                            HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT, ex.getMessage(), request.getRequestURI()));
+    }
+
+    @ExceptionHandler(AiUnavailableException.class)
+    public ResponseEntity<ApiError> handleAiUnavailable(AiUnavailableException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiError.of(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), request.getRequestURI()));
+    }
+
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ApiError> handleBadRequest(BadRequestException ex, HttpServletRequest request) {
         return ResponseEntity.badRequest()

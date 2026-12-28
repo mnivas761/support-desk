@@ -1,13 +1,21 @@
 package com.supportdesk;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(properties = "app.ai.enabled=false")
 class SupportDeskApplicationTests {
+
+	@Autowired
+	ChatClient aiChatClient;
 
 	@Test
 	void contextLoads() {
+		assertThat(aiChatClient).isNotNull();
 	}
 
 }
