@@ -6,9 +6,8 @@ Customers raise support tickets, an LLM suggests the **category**, **priority**,
 **reply draft**, and a support agent reviews and edits the draft before it is sent to the customer.
 AI output never reaches a customer without agent approval.
 
-> **Project status:** Week 3 complete — Spring AI ticket classification and agent-approved reply
-> drafts are implemented. Retrieval-augmented replies (pgvector) and containerised deployment are
-> the Week 4 milestones.
+> **Project status:** Spring AI ticket triage and agent-approved reply drafts are implemented.
+> Retrieval-augmented replies (pgvector) and containerised deployment are the next milestones.
 
 ## Features
 
@@ -314,7 +313,7 @@ The database container must be running. There are **96 tests** in total:
 
 ## Roadmap
 
-- **Retrieval-augmented replies (Week 4)** — pgvector embeddings over resolved tickets, similarity
-  search to ground suggested replies in past resolutions, and source tickets shown in the API and UI
-- **Deployment and documentation (Week 4)** — Dockerfile and Compose services for the app and
-  database, final architecture diagram and README polish
+- **Retrieval-augmented replies** — pgvector embeddings over resolved tickets, similarity search to
+  ground suggested replies in past resolutions, and source tickets shown in the API and UI
+- **Deployment and documentation** — Dockerfile and Compose services for the app and database, final
+  architecture diagram and README polish
